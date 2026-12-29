@@ -1,35 +1,52 @@
 import { useState } from 'react'
-import { createGroup } from '../../services/api.js'
-import { useApp } from '../../context/AppContext.jsx'
-import { Button, Field, FormError, Modal, inputClass, useSubmit } from '../ui.jsx'
+import { getBudgets, logExpense } from '../../services/api.js'
+import { useApi, useApp } from '../../context/AppContext.jsx'
+import { Button, Field, FormError, Loading, Modal, inputClass, useSubmit } from '../ui.jsx'
+import { currencySymbol, formatMoney, toCents, toDateKey, toMonthKey } from '../../utils/format.js'
 
-export default function GroupModal({ onClose }) {
-  const { done, setGroupId } = useApp()
-  const [name, setName] = useState('')
-  const [members, setMembers] = useState('')
+export default function ExpenseModal({ defaultDate, onClose }) {
+  const { done } = useApp()
+  const today = toDateKey(new Date())
+  const { data } = useApi(() => getBudgets(toMonthKey(new Date())))
+  const [form, setForm] = useState({ title: '', amount: '', category_id: '', date: defaultDate ?? today })
   const { busy, error, setError, run } = useSubmit()
+  const set = (key) => (e) => setForm({ ...form, [key]: e.target.value })
+  const categoryId = form.category_id || data?.categories[0]?.id
 
   const submit = (e) => {
     e.preventDefault()
-    const member_names = members.split(',').map((m) => m.trim()).filter(Boolean)
-    if (!name.trim()) return setError('Name your group.')
-    if (!member_names.length) return setError('Add at least one other person.')
-    if (new Set(member_names.map((m) => m.toLowerCase())).size !== member_names.length) return setError('Give each person a different name.')
+    const amount_cents = toCents(form.amount)
+    if (!(amount_cents > 0)) return setError('Enter an amount greater than zero, with at most 2 decimals.')
+    if (!form.title.trim()) return setError('Add a short description.')
+    if (!form.date || form.date > today) return setError('Pick a date that is not in the future.')
     run(async () => {
-      const group = await createGroup({ name: name.trim(), member_names })
-      setGroupId(group.id)
-      done('Group created')
+      await logExpense({ title: form.title.trim(), amount_cents, category_id: categoryId, date: form.date })
+      done(`Added ${formatMoney(amount_cents)} expense`)
     })
   }
 
   return (
-    <Modal title="New Group" onClose={onClose}>
-      <form onSubmit={submit} noValidate className="space-y-3">
-        <Field label="Group name"><input className={inputClass} maxLength={40} placeholder="e.g. Study Buddies" value={name} onChange={(e) => setName(e.target.value)} /></Field>
-        <Field label="Other members, separated by commas"><input className={inputClass} placeholder="Kim, Noah" value={members} onChange={(e) => setMembers(e.target.value)} /></Field>
-        <FormError message={error} />
-        <Button type="submit" className="w-full" disabled={busy}>Create Group</Button>
-      </form>
+    <Modal title="Add Expense" onClose={onClose}>
+      {!data ? <Loading /> : (
+        <form onSubmit={submit} noValidate className="space-y-3">
+          <Field label={`Amount (${currencySymbol})`}>
+            <input className={`${inputClass} text-2xl font-bold`} inputMode="decimal" placeholder="0.00" value={form.amount} onChange={set('amount')} />
+          </Field>
+          <Field label="What was it for?">
+            <input className={inputClass} placeholder="e.g. Lunch" maxLength={60} value={form.title} onChange={set('title')} />
+          </Field>
+          <Field label="Category">
+            <select className={inputClass} value={categoryId} onChange={set('category_id')}>
+              {data.categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+            </select>
+          </Field>
+          <Field label="Date">
+            <input type="date" className={inputClass} max={today} value={form.date} onChange={set('date')} />
+          </Field>
+          <FormError message={error} />
+          <Button type="submit" className="w-full" disabled={busy}>Save Expense</Button>
+        </form>
+      )}
     </Modal>
   )
 }
